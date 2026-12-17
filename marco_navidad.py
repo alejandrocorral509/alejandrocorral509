@@ -72,7 +72,72 @@ def acebo(d, cx, cy, s, giro):
         d.ellipse([x - rb * 0.45, y - rb * 0.55, x - rb * 0.05, y - rb * 0.15], fill=(255, 140, 140))
 
 
-def enmarcar(ruta, salida, texto="Feliz Navidad"):
+def destello(capa, cx, cy, r, color=(255, 244, 200)):
+    """Destello brillante: halo difuso + estrella de 4 puntas."""
+    W, H = capa.size
+    caja = int(r * 2.4)
+    t = Image.new("RGBA", (caja * 2, caja * 2), (0, 0, 0, 0))
+    d = ImageDraw.Draw(t)
+    c = caja
+    # halo
+    d.ellipse([c - r * 0.9, c - r * 0.9, c + r * 0.9, c + r * 0.9], fill=color + (110,))
+    t = t.filter(ImageFilter.GaussianBlur(r * 0.35))
+    d = ImageDraw.Draw(t)
+    # rayos largos (vertical/horizontal) y cortos (diagonales)
+    for ang, largo, gros in ((0, 1.0, 0.13), (90, 1.0, 0.13), (45, 0.5, 0.09), (135, 0.5, 0.09)):
+        a = math.radians(ang)
+        ux, uy = math.cos(a), math.sin(a)
+        px, py = -uy, ux
+        L, G = r * largo, r * gros
+        d.polygon([(c + ux * L, c + uy * L), (c + px * G, c + py * G),
+                   (c - ux * L, c - uy * L), (c - px * G, c - py * G)], fill=(255, 255, 240, 235))
+    cr = r * 0.12
+    d.ellipse([c - cr, c - cr, c + cr, c + cr], fill=(255, 255, 255, 255))
+    capa.alpha_composite(t, (int(cx - c), int(cy - c)))
+
+
+def anadir_destellos(lienzo, foto_box, b, semilla=3):
+    """Destellos en el marco y unos pocos, discretos, en los bordes de la foto."""
+    W, H = lienzo.size
+    fx0, fy0, fx1, fy1 = foto_box
+    capa = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    rnd = random.Random(semilla)
+    puestos = []
+
+    def libre(x, y, dist):
+        return all((x - px) ** 2 + (y - py) ** 2 > dist ** 2 for px, py in puestos)
+
+    # en el marco
+    n = int(2 * (W + H) / b * 0.9)
+    intentos = 0
+    while n > 0 and intentos < 5000:
+        intentos += 1
+        x, y = rnd.uniform(0, W), rnd.uniform(0, H)
+        if fx0 - b * 0.2 < x < fx1 + b * 0.2 and fy0 - b * 0.2 < y < fy1 + b * 0.2:
+            continue
+        if not libre(x, y, b * 0.9):
+            continue
+        puestos.append((x, y))
+        destello(capa, x, y, rnd.uniform(b * 0.15, b * 0.38))
+        n -= 1
+    # sobre la foto, solo cerca de los bordes (sin tapar el centro)
+    fw, fh = fx1 - fx0, fy1 - fy0
+    n = 10
+    intentos = 0
+    while n > 0 and intentos < 5000:
+        intentos += 1
+        x, y = rnd.uniform(fx0, fx1), rnd.uniform(fy0, fy1)
+        if abs(x - (fx0 + fx1) / 2) < fw * 0.3 and abs(y - (fy0 + fy1) / 2) < fh * 0.42:
+            continue
+        if not libre(x, y, b * 1.5):
+            continue
+        puestos.append((x, y))
+        destello(capa, x, y, rnd.uniform(b * 0.2, b * 0.45))
+        n -= 1
+    return Image.alpha_composite(lienzo.convert("RGBA"), capa)
+
+
+def enmarcar(ruta, salida, texto="Feliz Navidad", destellos=True):
     img = ImageOps.exif_transpose(Image.open(ruta)).convert("RGB")
     w, h = img.size
     m = min(w, h)
@@ -157,6 +222,8 @@ def enmarcar(ruta, salida, texto="Feliz Navidad"):
                 pts.append((cx + rr * math.cos(a), ty + rr * math.sin(a)))
             d.polygon(pts, fill=ORO)
 
+    if destellos:
+        lienzo = anadir_destellos(lienzo, (b, b, b + w, b + h), b)
     lienzo.convert("RGB").save(salida, quality=95)
     return salida
 
@@ -166,12 +233,13 @@ def main():
     p.add_argument("imagenes", nargs="+")
     p.add_argument("-o", "--salida", default="navidad")
     p.add_argument("-t", "--texto", default="Feliz Navidad")
+    p.add_argument("--sin-destellos", action="store_true")
     a = p.parse_args()
     os.makedirs(a.salida, exist_ok=True)
     for ruta in a.imagenes:
         base = os.path.splitext(os.path.basename(ruta))[0]
         out = os.path.join(a.salida, f"{base}_navidad.jpg")
-        enmarcar(ruta, out, a.texto)
+        enmarcar(ruta, out, a.texto, not a.sin_destellos)
         print("✓", out)
 
 
